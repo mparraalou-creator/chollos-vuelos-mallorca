@@ -64,6 +64,10 @@
   .trip .price b { font-size: 22px; color: var(--good); font-variant-numeric: tabular-nums; }
   .trip .price small { display: block; font-size: 11px; color: var(--muted); }
   .trip .legs { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+  .vy { display: flex; justify-content: space-between; align-items: center; padding: 10px 2px;
+    border-top: 1px solid var(--line); text-decoration: none; color: inherit; }
+  .vy:first-child { border-top: none; }
+  .vy span { font-weight: 600; } .vy small { color: var(--brand); font-size: 13px; white-space: nowrap; }
   .empty-msg { text-align: center; color: var(--muted); padding: 30px 10px; }
   footer { font-size: 11px; color: var(--muted); text-align: center; padding: 16px; }
 </style>
@@ -131,9 +135,19 @@
     <p style="font-size:11px;color:var(--muted);margin:8px 0 0">Cada día: el viaje más barato que sale ese día. Verde = dentro de tu máximo. Toca un día para ver solo esos viajes.</p>
   </div>
 
-  <div class="summary"><span id="count"></span><a href="#" id="clearDay" hidden>Ver todos los días</a></div>
+  <div class="summary" id="listTop"><span id="count"></span><a href="#" id="clearDay" hidden>Ver todos los días</a></div>
   <div id="list"></div>
 </main>
+<div class="panel" id="vySection" hidden style="max-width:760px;margin:0 auto 12px">
+  <h2 style="font-size:16px;margin:0 0 4px">Más destinos con descuento de residente</h2>
+  <p style="font-size:12px;color:var(--muted);margin:0 0 10px">
+    Vuelos directos de <b>Vueling</b> desde Palma a ciudades que Ryanair no cubre. Vueling no deja consultar sus precios
+    de forma automática, así que aquí no hay precio: toca un destino para ver el calendario de precios en Google Flights
+    (precio sin descuento; con residente pagarás bastante menos).
+  </p>
+  <div id="vyDirect"></div>
+  <details style="margin-top:10px"><summary id="vyConnLbl"></summary><div id="vyConn" style="margin-top:8px"></div></details>
+</div>
 <footer>
   Precios de Ryanair (precio más barato por día, solo ida). Se actualizan automáticamente.<br>
   Los precios cambian rápido: confirma siempre en la web de la aerolínea antes de reservar.
@@ -238,6 +252,20 @@ function render() {
     : `<p class="empty-msg">Nada por debajo de ${S.maxTotal} € con estos filtros.<br>${!S.durs.length || !S.wdays.length ? "Elige al menos una duración y un día de salida." : "Prueba a subir el máximo, otra duración u otros días."}</p>`;
 }
 
+function renderVueling() {
+  const vy = (DATA.vueling || []).filter(r => r.res && !DATA.routes[r.code]);
+  if (!vy.length) return;
+  const gf = r => "https://www.google.com/travel/flights?hl=es&curr=EUR&q=" +
+    encodeURIComponent(`vuelos de ${DATA.origin} a ${r.code} ida y vuelta`);
+  const row = r => `<a class="vy" href="${gf(r)}" target="_blank" rel="noopener">
+      <span>${r.name} <small style="color:var(--muted);font-weight:400">${r.code}</small></span><small>Ver precios ›</small></a>`;
+  const direct = vy.filter(r => r.direct), conn = vy.filter(r => !r.direct);
+  $("vyDirect").innerHTML = direct.map(row).join("") || `<p class="empty-msg">Ninguno ahora mismo.</p>`;
+  $("vyConnLbl").textContent = `Con escala (${conn.length})`;
+  $("vyConn").innerHTML = conn.map(row).join("");
+  $("vySection").hidden = false;
+}
+
 function renderCal(best) {
   const [y, m] = months[monthIdx].split("-").map(Number);
   $("monthLabel").textContent = `${MN[m - 1]} ${y}`;
@@ -293,6 +321,7 @@ fetch("data.json?" + Date.now()).then(r => r.json()).then(d => {
   for (const r of Object.values(d.routes)) for (const k of Object.keys(r.out)) if (k >= todayIso) set.add(k.slice(0, 7));
   months = [...set].sort();
   if (!months.length) months = [todayIso.slice(0, 7)];
+  renderVueling();
   bind(); render();
 }).catch(e => { $("updated").textContent = "No se pudieron cargar los precios"; console.error(e); });
 </script>
