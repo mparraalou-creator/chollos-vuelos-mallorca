@@ -81,13 +81,17 @@
 
   <div class="panel">
     <div class="row">
-      <label>Máx. ida+vuelta (residente)
+      <label>Máx. ida+vuelta (€)
         <input type="number" id="maxTotal" min="5" step="5">
+      </label>
+      <label>Zona
+        <select id="zone"><option value="all">España y Europa</option><option value="es">Solo España</option><option value="eu">Solo extranjero</option></select>
       </label>
       <label>Destino
         <select id="dest"><option value="">Todos</option></select>
       </label>
     </div>
+    <p style="font-size:12px;color:var(--muted);margin:8px 0 0">En España, precio con descuento de residente. En el resto de Europa no hay descuento: precio completo.</p>
     <div class="row" style="display:block">
       <div class="grp">Duración del viaje</div>
       <div class="toggles" id="durs">
@@ -137,34 +141,14 @@
   <div class="summary"><span id="count"></span><a href="#" id="clearDay" hidden>Ver todos los días</a></div>
   <div id="list"></div>
 </main>
-<div class="panel" id="vySection" hidden style="max-width:736px;margin:0 auto 12px">
-  <h2 style="font-size:16px;margin:0 0 4px">Comparar con Vueling</h2>
-  <p style="font-size:12px;color:var(--muted);margin:0 0 10px">
-    Vueling no deja que la app lea sus precios. Aquí se prepara un mensaje para que <b>Claude lo mire por ti en tu
-    Chrome</b> (extensión Claude in Chrome, desde tu ordenador). Usa tus filtros de arriba: duración, horas mínimas
-    en destino y tasas. Una ruta cada vez y solo cuando te interese.
-  </p>
-  <div class="row">
-    <label>Destino Vueling <select id="vyDest"></select></label>
-    <label>Hasta <input type="date" id="vyTo"></label>
-  </div>
-  <div class="row">
-    <button class="tg on" id="vyCopy">Copiar mensaje para Claude</button>
-    <a class="tg link" href="https://claude.ai/new" target="_blank" rel="noopener">Abrir Claude ›</a>
-  </div>
-  <p id="vyMsg" style="font-size:12px;color:var(--good);margin:8px 0 0" hidden>Copiado. Pégalo en una conversación de Claude con acceso a tu Chrome.</p>
-  <details style="margin-top:8px"><summary>Ver el mensaje</summary>
-    <pre id="vyPrompt" style="white-space:pre-wrap;font-size:12px;background:var(--bg);padding:10px;border-radius:8px;margin:8px 0 0"></pre>
-  </details>
-</div>
 <footer>
-  Precios de Ryanair y Volotea (el vuelo más barato de cada día). Se actualizan automáticamente.<br>
+  Precios de Ryanair y Volotea a España y Europa (el vuelo más barato de cada día). Se actualizan automáticamente.<br>
   Los precios cambian rápido: confirma siempre en la web de la aerolínea antes de reservar.
 </footer>
 
 <script>
 const $ = id => document.getElementById(id);
-const DEFAULTS = { maxTotal: 45, dest: "", tax: 11, disc: 75,
+const DEFAULTS = { maxTotal: 50, zone: "all", dest: "", tax: 11, disc: 75,
   durs: [1, 2, 3], maxDays: 8, wdays: [0, 1, 2, 3, 4, 5, 6], minHours: 8 };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("pmi-settings") || "{}"));
 delete S.minN; delete S.maxN; delete S.weekend; // ajustes de la versión anterior
@@ -172,7 +156,9 @@ let DATA = null, selDay = null, monthIdx = 0, months = [];
 const WD = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
 const MN = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
 
-const resident = p => {
+// el descuento de residente solo vale en vuelos nacionales
+const resident = (p, es = true) => {
+  if (!es) return p;
   const t = +S.tax, k = 1 - S.disc / 100;
   return Math.min(p, p <= t ? p : t + (p - t) * k);
 };
@@ -200,6 +186,8 @@ function trips() {
   if (S.durs.includes(3)) for (let n = 2; n <= Math.max(2, S.maxDays - 1); n++) nights.push(n);
   for (const [code, r] of Object.entries(DATA.routes)) {
     if (S.dest && S.dest !== code) continue;
+    const es = r.es !== false;
+    if ((S.zone === "es" && !es) || (S.zone === "eu" && es)) continue;
     for (const [d, o] of Object.entries(r.out)) {
       if (d < todayIso) continue;
       if (!S.wdays.includes(wday(d))) continue;
@@ -208,8 +196,8 @@ function trips() {
         if (!i) continue;
         // viaje de 1 día: horas en destino = salida de la vuelta - llegada de la ida
         if (n === 0 && (!i.t || hoursThere(d, o, back, i) < S.minHours)) continue;
-        const ro = resident(o.p), ri = resident(i.p);
-        res.push({ code, name: r.name, out: d, back, n, o, i, ro, ri, total: ro + ri, full: o.p + i.p });
+        const ro = resident(o.p, es), ri = resident(i.p, es);
+        res.push({ code, es, country: r.country || (es ? "España" : ""), name: r.name, out: d, back, n, o, i, ro, ri, total: ro + ri, full: o.p + i.p });
       }
     }
   }
@@ -239,7 +227,6 @@ function render() {
   document.querySelectorAll("#wdays .tg[data-v]").forEach(b => b.classList.toggle("on", S.wdays.includes(+b.dataset.v)));
   $("longLbl").textContent = `hasta ${S.maxDays} días`;
   $("dayLbl").textContent = `mín. ${S.minHours} h allí`;
-  if (!$("vySection").hidden) $("vyPrompt").textContent = vuelingPrompt();
   const all = trips();
   // calendario: el más barato por día de salida
   const best = {};
@@ -265,56 +252,13 @@ function render() {
   const shown = list.slice(0, 150);
   $("list").innerHTML = shown.length ? shown.map(t => `
     <div class="trip">
-      <span class="dest">${t.name} <small style="color:var(--muted);font-weight:400">${t.code}</small></span>
-      <span class="price"><b>${eur(t.total)}</b><small>sin descuento ${eur(t.full)}</small></span>
+      <span class="dest">${t.name} <small style="color:var(--muted);font-weight:400">${t.es ? t.code : `${t.country} · ${t.code}`}</small></span>
+      <span class="price"><b>${eur(t.total)}</b><small>${t.es ? `sin descuento ${eur(t.full)}` : "sin descuento (internacional)"}</small></span>
       <span class="dates">${fmtDate(t.out)} → ${fmtDate(t.back)} · ${t.n === 0 ? `1 día · ${hoursThere(t.out, t.o, t.back, t.i).toFixed(1).replace(".0", "").replace(".", ",")} h en destino` : `${t.n + 1} días · ${t.n} ${t.n === 1 ? "noche" : "noches"}`}</span>
-      <span class="legs">Ida ${AIR[airOf(t.o)]} ${t.o.t || ""}${t.o.a ? "–" + hhmm(t.o.a) : ""} ${eur(t.o.p)} → ${eur(t.ro)} · Vuelta ${AIR[airOf(t.i)]} ${t.i.t || ""} ${eur(t.i.p)} → ${eur(t.ri)}</span>
+      <span class="legs">Ida ${AIR[airOf(t.o)]} ${t.o.t || ""}${t.o.a ? "–" + hhmm(t.o.a) : ""} ${eur(t.o.p)}${t.es ? ` → ${eur(t.ro)}` : ""} · Vuelta ${AIR[airOf(t.i)]} ${t.i.t || ""} ${eur(t.i.p)}${t.es ? ` → ${eur(t.ri)}` : ""}</span>
       <span class="book">${tripLinks(t).map(l => `<a href="${l.url}" target="_blank" rel="noopener">${l.label} ›</a>`).join("")}</span>
     </div>`).join("") + (list.length > shown.length ? `<p class="empty-msg">… y ${list.length - shown.length} más. Baja el máximo o filtra por destino.</p>` : "")
     : `<p class="empty-msg">Nada por debajo de ${S.maxTotal} € con estos filtros.<br>${!S.durs.length || !S.wdays.length ? "Elige al menos una duración y un día de salida." : "Prueba a subir el máximo, otra duración u otros días."}</p>`;
-}
-
-function initVueling() {
-  const vy = DATA.vueling || [];
-  if (!vy.length) return;
-  const opt = r => `<option value="${r.code}">${r.name}${DATA.routes[r.code] ? " (también en la app)" : ""}</option>`;
-  const direct = vy.filter(r => r.direct), conn = vy.filter(r => !r.direct);
-  $("vyDest").innerHTML = `<optgroup label="Directos">${direct.map(opt).join("")}</optgroup>` +
-    (conn.length ? `<optgroup label="Con escala">${conn.map(opt).join("")}</optgroup>` : "");
-  // por defecto: hasta el 31 de marzo siguiente
-  const now = new Date(), y = now.getUTCMonth() > 2 ? now.getUTCFullYear() + 1 : now.getUTCFullYear();
-  $("vyTo").value = S.vyTo && S.vyTo > todayIso ? S.vyTo : `${y}-03-31`;
-  if (S.vyDest && vy.some(r => r.code === S.vyDest)) $("vyDest").value = S.vyDest;
-  $("vyDest").addEventListener("change", e => { S.vyDest = e.target.value; render(); });
-  $("vyTo").addEventListener("change", e => { S.vyTo = e.target.value; render(); });
-  $("vyCopy").addEventListener("click", async () => {
-    const text = $("vyPrompt").textContent;
-    try { await navigator.clipboard.writeText(text); }
-    catch { const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); }
-    $("vyMsg").hidden = false; setTimeout(() => $("vyMsg").hidden = true, 4000);
-  });
-  $("vySection").hidden = false;
-}
-
-function vuelingPrompt() {
-  const r = (DATA.vueling || []).find(x => x.code === $("vyDest").value);
-  if (!r) return "";
-  const durs = [];
-  if (S.durs.includes(1)) durs.push(`1 día (ida y vuelta el mismo día, con al menos ${S.minHours} horas en destino desde que llega la ida hasta que sale la vuelta)`);
-  if (S.durs.includes(2)) durs.push("2 días (1 noche)");
-  if (S.durs.includes(3)) durs.push(`de 3 a ${S.maxDays} días`);
-  const wd = S.wdays.length === 7 ? "cualquier día de la semana"
-    : "solo saliendo en " + ["domingo","lunes","martes","miércoles","jueves","viernes","sábado"].filter((_, i) => S.wdays.includes(i)).join(", ");
-  const k = (1 - S.disc / 100).toFixed(2).replace(".", ","), ej = 40, ejr = (+S.tax + (ej - S.tax) * (1 - S.disc / 100)).toFixed(2).replace(".", ",");
-  const [yy, mm, dd] = $("vyTo").value.split("-");
-  return `Usa mi navegador Chrome para mirar en la web de Vueling (vueling.com) los precios de Palma de Mallorca (PMI) a ${r.name} (${r.code}) y de vuelta, para todos los días desde hoy hasta el ${+dd}/${+mm}/${yy}. Usa el calendario de precios que enseña la propia web, mes a mes, y no hagas más búsquedas de las necesarias.
-
-Luego dame:
-1. Los 10 viajes de ida y vuelta más baratos, ${wd}, con estas duraciones: ${durs.join("; ") || "cualquiera"}.
-2. Para cada uno, el precio sin descuento y el precio estimado con descuento de residente balear (${S.disc}%). Calcula cada trayecto como ${S.tax} € de tasas + ${k} × (precio − ${S.tax} €). Ejemplo: un vuelo de ${ej} € queda en ${ejr} €.
-3. Marca los que salgan por ${S.maxTotal} € o menos ida y vuelta con descuento.
-
-No reserves nada, no inicies sesión y no metas ningún dato personal.`;
 }
 
 function renderCal(best) {
@@ -339,6 +283,8 @@ function bind() {
     $(k).value = S[k];
     $(k).addEventListener("input", e => { if (e.target.value !== "") { S[k] = +e.target.value; render(); } });
   }
+  $("zone").value = S.zone;
+  $("zone").addEventListener("change", e => { S.zone = e.target.value; render(); });
   $("dest").value = S.dest;
   $("dest").addEventListener("change", e => { S.dest = e.target.value; render(); });
   const toggleGroup = (id, key) => $(id).addEventListener("click", e => {
@@ -366,13 +312,16 @@ fetch("data.json?" + Date.now()).then(r => r.json()).then(d => {
   $("updated").textContent = `Precios actualizados: ${upd.toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" })} · ${Object.keys(d.routes).length} destinos`;
   if (d.demo) $("banner").innerHTML = `<div class="banner"><b>DATOS DE EJEMPLO.</b> Estos precios son inventados para probar la app; no son reales.</div>`;
   else if ((Date.now() - upd) > 3 * 864e5) $("banner").innerHTML = `<div class="banner">Los precios tienen más de 3 días: la actualización automática puede haber fallado.</div>`;
-  const opts = Object.entries(d.routes).sort((a, b) => a[1].name.localeCompare(b[1].name));
-  $("dest").insertAdjacentHTML("beforeend", opts.map(([c, r]) => `<option value="${c}">${r.name}</option>`).join(""));
+  const opts = Object.entries(d.routes).sort((a, b) => a[1].name.localeCompare(b[1].name, "es"));
+  const esc = v => String(v).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+  const grp = (label, list, withCountry) => list.length ? `<optgroup label="${label}">${list.map(([c, r]) =>
+    `<option value="${esc(c)}">${esc(r.name)}${withCountry && r.country ? ` (${esc(r.country)})` : ""}</option>`).join("")}</optgroup>` : "";
+  $("dest").insertAdjacentHTML("beforeend", grp("España", opts.filter(([, r]) => r.es !== false), false) +
+    grp("Europa", opts.filter(([, r]) => r.es === false), true));
   const set = new Set();
   for (const r of Object.values(d.routes)) for (const k of Object.keys(r.out)) if (k >= todayIso) set.add(k.slice(0, 7));
   months = [...set].sort();
   if (!months.length) months = [todayIso.slice(0, 7)];
-  initVueling();
   bind(); render();
 }).catch(e => { $("updated").textContent = "No se pudieron cargar los precios"; console.error(e); });
 </script>

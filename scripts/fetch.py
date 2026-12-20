@@ -1,4 +1,4 @@
-"""Descarga el precio más barato por día (Ryanair y Volotea) PMI <-> destinos en España.
+"""Descarga el precio más barato por día (Ryanair y Volotea) PMI <-> destinos de España y Europa.
 
 Escribe docs/data.json. Solo usa la librería estándar de Python.
 Uso:  python scripts/fetch.py            (datos reales)
@@ -36,6 +36,14 @@ SPAIN = {
     "TFS": "Tenerife Sur", "LPA": "Gran Canaria", "ACE": "Lanzarote",
     "FUE": "Fuerteventura", "SPC": "La Palma", "LGR": "Logroño",
 }
+# Nombre en español de los países (Volotea solo da el código ISO)
+COUNTRIES = {
+    "IT": "Italia", "FR": "Francia", "DE": "Alemania", "PT": "Portugal", "GB": "Reino Unido",
+    "IE": "Irlanda", "NL": "Países Bajos", "BE": "Bélgica", "AT": "Austria", "CH": "Suiza",
+    "GR": "Grecia", "MT": "Malta", "HR": "Croacia", "AL": "Albania", "PL": "Polonia",
+    "CZ": "Chequia", "HU": "Hungría", "SE": "Suecia", "DK": "Dinamarca", "NO": "Noruega",
+    "FI": "Finlandia", "MA": "Marruecos", "LU": "Luxemburgo", "SI": "Eslovenia", "SK": "Eslovaquia",
+}
 FARE_URL = ("https://www.ryanair.com/api/farfnd/v4/oneWayFares/{a}/{b}/cheapestPerDay"
             "?outboundDateFrom={d1}&outboundDateTo={d2}&currency=EUR&market=es-es")
 
@@ -54,6 +62,7 @@ def get_json(url, tries=3):
 
 
 def destinations():
+    """Todos los destinos de Ryanair desde ORIGIN: {código: (nombre, país, es_españa)}."""
     url = f"https://www.ryanair.com/api/views/locate/searchWidget/routes/es/airport/{ORIGIN}"
     try:
         routes = get_json(url)
@@ -61,15 +70,18 @@ def destinations():
         for r in routes:
             a = r.get("arrivalAirport", {})
             code = a.get("code")
-            country = (a.get("country") or {}).get("code", "").lower()
-            if code and (country == "es" or code in SPAIN):
-                found[code] = SPAIN.get(code) or a.get("name") or code
+            if not code:
+                continue
+            c = a.get("country") or {}
+            es = c.get("code", "").lower() == "es" or code in SPAIN
+            name = SPAIN.get(code) or (a.get("city") or {}).get("name") or a.get("name") or code
+            found[code] = (name, "España" if es else (c.get("name") or ""), es)
         if found:
             return found
-        print("Aviso: la API de rutas no devolvió destinos españoles; uso la lista fija")
+        print("Aviso: la API de rutas no devolvió destinos; uso la lista fija de España")
     except Exception as e:  # noqa: BLE001
-        print(f"Aviso: no pude leer las rutas ({e}); uso la lista fija")
-    return dict(SPAIN)
+        print(f"Aviso: no pude leer las rutas ({e}); uso la lista fija de España")
+    return {c: (n, "España", True) for c, n in SPAIN.items()}
 
 
 def fares(a, b):
@@ -91,36 +103,11 @@ def fares(a, b):
     return res
 
 
-VUELING_STATIONS = "https://static.vueling.com/corporativeCMS/Stations/es-ES.json"
-
-
-def vueling_routes():
-    """Destinos en España que Vueling vende desde ORIGIN (lista pública, sin precios).
-    Solo se usa para el generador de consultas a Claude en Chrome."""
-    try:
-        req = urllib.request.Request(VUELING_STATIONS, headers={
-            **HEADERS, "Origin": "https://www.vueling.com", "Referer": "https://www.vueling.com/"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            stations = json.loads(r.read().decode("utf-8"))["stations"]["value"]
-    except Exception as e:  # noqa: BLE001
-        print(f"Aviso: no pude leer las rutas de Vueling ({e})")
-        return []
-    for s in stations:
-        if s.get("code") != ORIGIN:
-            continue
-        out = [{"code": r["code"], "name": r.get("name") or r["code"], "direct": not r.get("isConnection")}
-               for r in s.get("routes", [])
-               if r.get("countryCode") == "ES" and not r.get("isMac") and r.get("isResidents")]
-        print(f"Vueling: {len(out)} destinos en España")
-        return sorted(out, key=lambda r: r["name"])
-    return []
-
-
 VOLOTEA = "https://json.volotea.com/dist"
 
 
 def volotea():
-    """Vuelos directos de Volotea PMI <-> España. Archivos públicos con todos los vuelos
+    """Vuelos directos de Volotea PMI <-> España y Europa. Archivos públicos con todos los vuelos
     de cada ruta (hora y precio). Se usa la tarifa pública (FareType R), no la de socios."""
     try:
         stations = get_json(f"{VOLOTEA}/stations/stations.json?v=1")
@@ -129,8 +116,7 @@ def volotea():
         return {}, 1
     markets = (stations.get(ORIGIN) or {}).get("Markets") or {}
     dests = [c for c, m in markets.items()
-             if m.get("Enabled") and m.get("FlightType") in ("Direct", "Both")
-             and (stations.get(c) or {}).get("Country") == "ES"]
+             if m.get("Enabled") and m.get("FlightType") in ("Direct", "Both")]
     today = dt.date.today().isoformat()
     iso = lambda s: f"{s[0:4]}-{s[4:6]}-{s[6:8]}T{s[8:10]}:{s[10:12]}"  # 202705302035 -> ISO
     result, errors = {}, 0
@@ -162,7 +148,13 @@ def volotea():
         out, back = legs[f"{ORIGIN}-{code}"], legs[f"{code}-{ORIGIN}"]
         print(f"Volotea {code}: {len(out)} días ida, {len(back)} días vuelta")
         if out and back:
-            result[code] = {"name": SPAIN.get(code, code), "out": out, "in": back}
+            st = stations.get(code) or {}
+            es = st.get("Country") == "ES" or code in SPAIN
+            name = (SPAIN.get(code) or st.get("Name") or st.get("CityName") or st.get("City")
+                    or st.get("Description") or code)
+            cc = str(st.get("Country") or "").upper()
+            result[code] = {"name": name, "country": "España" if es else COUNTRIES.get(cc, cc),
+                            "es": es, "out": out, "in": back}
     return result, errors
 
 
@@ -182,7 +174,7 @@ def merge(a, b):
 def real():
     dests = destinations()
     result, errors = {}, 0
-    for code, name in sorted(dests.items()):
+    for code, (name, country, es) in sorted(dests.items()):
         out = fares(ORIGIN, code)
         back = fares(code, ORIGIN)
         if out is None or back is None:
@@ -190,7 +182,7 @@ def real():
         out, back = out or {}, back or {}
         time.sleep(0.4)
         if out and back:
-            result[code] = {"name": name, "out": out, "in": back}
+            result[code] = {"name": name, "country": country, "es": es, "out": out, "in": back}
         print(f"{code} {name}: {len(out)} días ida, {len(back)} días vuelta")
     vo, vo_err = volotea()
     result, errors = merge(result, vo), errors + vo_err
@@ -211,14 +203,13 @@ def demo():
                 out[d] = {"p": round(rnd.choice([14.99, 19.99, 24.99, 29.99, 39.99, 49.99, 69.99, 89.99]), 2), "t": "07:15"}
             if rnd.random() < 0.8:
                 back[d] = {"p": round(rnd.choice([14.99, 19.99, 24.99, 29.99, 39.99, 49.99, 69.99, 89.99]), 2), "t": "21:40"}
-        result[code] = {"name": SPAIN[code], "out": out, "in": back}
+        result[code] = {"name": SPAIN[code], "country": "España", "es": True, "out": out, "in": back}
     return result, 0
 
 
 def main():
     is_demo = "--demo" in sys.argv
     routes, errors = demo() if is_demo else real()
-    vy = [] if is_demo else vueling_routes()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps({
         "origin": ORIGIN,
@@ -226,7 +217,6 @@ def main():
         "demo": is_demo,
         "errors": errors,
         "routes": routes,
-        "vueling": vy,
     }, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"Guardado {OUT} ({len(routes)} destinos, {errors} rutas con error)")
 
