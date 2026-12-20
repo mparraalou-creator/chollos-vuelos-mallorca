@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 
 ORIGIN = "PMI"
-DAYS_AHEAD = 90  # Ryanair devuelve hasta ~90 días en una petición
+DAYS_AHEAD = 330  # Ryanair devuelve todo el horario publicado (~10 meses) en una petición
 OUT = Path(__file__).resolve().parent.parent / "docs" / "data.json"
 
 HEADERS = {
