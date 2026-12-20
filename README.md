@@ -3,7 +3,7 @@
 Viajes de ida y vuelta baratos desde Palma (PMI) al resto de España, con el precio
 estimado después del descuento de residente del 75%.
 
-- `scripts/fetch.py`: descarga de Ryanair el precio más barato de cada día (todo el horario publicado, ~10 meses) y escribe `docs/data.json`.
+- `scripts/fetch.py`: descarga de Ryanair y Volotea el precio más barato de cada día (todo el horario publicado, ~10 meses) y escribe `docs/data.json`.
 - `docs/index.html`: la web (pensada para el móvil). Ajustes: precio máximo, noches, destino, solo findes.
 - `.github/workflows/update.yml`: GitHub Actions descarga los precios dos veces al día y publica la web en GitHub Pages.
 

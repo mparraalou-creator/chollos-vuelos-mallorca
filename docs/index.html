@@ -64,6 +64,8 @@
   .trip .price { text-align: right; grid-row: span 2; }
   .trip .price b { font-size: 22px; color: var(--good); font-variant-numeric: tabular-nums; }
   .trip .price small { display: block; font-size: 11px; color: var(--muted); }
+  .trip .book { grid-column: 1 / -1; display: flex; gap: 14px; flex-wrap: wrap; margin-top: 4px; }
+  .trip .book a { color: var(--brand); font-size: 13px; font-weight: 600; text-decoration: none; }
   .trip .legs { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
   .empty-msg { text-align: center; color: var(--muted); padding: 30px 10px; }
   footer { font-size: 11px; color: var(--muted); text-align: center; padding: 16px; }
@@ -136,7 +138,7 @@
   <div id="list"></div>
 </main>
 <footer>
-  Precios de Ryanair (precio más barato por día, solo ida). Se actualizan automáticamente.<br>
+  Precios de Ryanair y Volotea (el vuelo más barato de cada día). Se actualizan automáticamente.<br>
   Los precios cambian rápido: confirma siempre en la web de la aerolínea antes de reservar.
 </footer>
 
@@ -194,10 +196,21 @@ function trips() {
   return res;
 }
 
-function bookUrl(t) {
+const AIR = { FR: "Ryanair", V7: "Volotea" };
+const airOf = f => f.air || "FR";
+// enlace de reserva: ida y vuelta juntas si es la misma aerolínea; si no, cada trayecto por separado
+function bookUrl(air, from, to, dateOut, dateIn) {
+  if (air === "V7") return `https://book.volotea.com/booking/flights?from=${from}&to=${to}` +
+    `&departuredate=${dateOut}${dateIn ? `&returndate=${dateIn}` : ""}&adults=1&children=0&infants=0`;
   return `https://www.ryanair.com/es/es/trip/flights/select?adults=1&teens=0&children=0&infants=0` +
-    `&dateOut=${t.out}&dateIn=${t.back}&isConnectedFlight=false&isReturn=true&discount=0` +
-    `&originIata=${DATA.origin}&destinationIata=${t.code}`;
+    `&dateOut=${dateOut}${dateIn ? `&dateIn=${dateIn}` : ""}&isConnectedFlight=false&isReturn=${!!dateIn}&discount=0` +
+    `&originIata=${from}&destinationIata=${to}`;
+}
+function tripLinks(t) {
+  const ao = airOf(t.o), ai = airOf(t.i);
+  if (ao === ai) return [{ label: `Reservar en ${AIR[ao]}`, url: bookUrl(ao, DATA.origin, t.code, t.out, t.back) }];
+  return [{ label: `Ida en ${AIR[ao]}`, url: bookUrl(ao, DATA.origin, t.code, t.out) },
+          { label: `Vuelta en ${AIR[ai]}`, url: bookUrl(ai, t.code, DATA.origin, t.back) }];
 }
 
 function render() {
@@ -230,12 +243,13 @@ function render() {
 
   const shown = list.slice(0, 150);
   $("list").innerHTML = shown.length ? shown.map(t => `
-    <a class="trip" href="${bookUrl(t)}" target="_blank" rel="noopener">
+    <div class="trip">
       <span class="dest">${t.name} <small style="color:var(--muted);font-weight:400">${t.code}</small></span>
       <span class="price"><b>${eur(t.total)}</b><small>sin descuento ${eur(t.full)}</small></span>
       <span class="dates">${fmtDate(t.out)} → ${fmtDate(t.back)} · ${t.n === 0 ? `1 día · ${hoursThere(t.out, t.o, t.back, t.i).toFixed(1).replace(".0", "").replace(".", ",")} h en destino` : `${t.n + 1} días · ${t.n} ${t.n === 1 ? "noche" : "noches"}`}</span>
-      <span class="legs">Ida ${t.o.t || ""}${t.o.a ? "–" + hhmm(t.o.a) : ""} ${eur(t.o.p)} → ${eur(t.ro)} · Vuelta ${t.i.t || ""} ${eur(t.i.p)} → ${eur(t.ri)}</span>
-    </a>`).join("") + (list.length > shown.length ? `<p class="empty-msg">… y ${list.length - shown.length} más. Baja el máximo o filtra por destino.</p>` : "")
+      <span class="legs">Ida ${AIR[airOf(t.o)]} ${t.o.t || ""}${t.o.a ? "–" + hhmm(t.o.a) : ""} ${eur(t.o.p)} → ${eur(t.ro)} · Vuelta ${AIR[airOf(t.i)]} ${t.i.t || ""} ${eur(t.i.p)} → ${eur(t.ri)}</span>
+      <span class="book">${tripLinks(t).map(l => `<a href="${l.url}" target="_blank" rel="noopener">${l.label} ›</a>`).join("")}</span>
+    </div>`).join("") + (list.length > shown.length ? `<p class="empty-msg">… y ${list.length - shown.length} más. Baja el máximo o filtra por destino.</p>` : "")
     : `<p class="empty-msg">Nada por debajo de ${S.maxTotal} € con estos filtros.<br>${!S.durs.length || !S.wdays.length ? "Elige al menos una duración y un día de salida." : "Prueba a subir el máximo, otra duración u otros días."}</p>`;
 }
 
