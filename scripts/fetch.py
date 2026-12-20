@@ -91,31 +91,6 @@ def fares(a, b):
     return res
 
 
-VUELING_STATIONS = "https://static.vueling.com/corporativeCMS/Stations/es-ES.json"
-
-
-def vueling_routes():
-    """Destinos en España que Vueling vende desde ORIGIN (lista pública, sin precios)."""
-    try:
-        req = urllib.request.Request(VUELING_STATIONS, headers={
-            **HEADERS, "Origin": "https://www.vueling.com", "Referer": "https://www.vueling.com/"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            stations = json.loads(r.read().decode("utf-8"))["stations"]["value"]
-    except Exception as e:  # noqa: BLE001
-        print(f"Aviso: no pude leer las rutas de Vueling ({e})")
-        return []
-    for s in stations:
-        if s.get("code") != ORIGIN:
-            continue
-        out = [{"code": r["code"], "name": r.get("name") or r["code"],
-                "direct": not r.get("isConnection"), "res": bool(r.get("isResidents"))}
-               for r in s.get("routes", [])
-               if r.get("countryCode") == "ES" and not r.get("isMac")]
-        print(f"Vueling: {len(out)} destinos en España")
-        return sorted(out, key=lambda r: r["name"])
-    return []
-
-
 def real():
     dests = destinations()
     result, errors = {}, 0
@@ -153,7 +128,6 @@ def demo():
 def main():
     is_demo = "--demo" in sys.argv
     routes, errors = demo() if is_demo else real()
-    vy = [] if is_demo else vueling_routes()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps({
         "origin": ORIGIN,
@@ -161,7 +135,6 @@ def main():
         "demo": is_demo,
         "errors": errors,
         "routes": routes,
-        "vueling": vy,
     }, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"Guardado {OUT} ({len(routes)} destinos, {errors} rutas con error)")
 
