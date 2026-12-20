@@ -86,7 +86,8 @@ def fares(a, b):
         if price is None or f.get("soldOut") or f.get("unavailable"):
             continue
         res[f["day"]] = {"p": round(float(price), 2),
-                         "t": (f.get("departureDate") or "")[11:16]}
+                         "t": (f.get("departureDate") or "")[11:16],
+                         "a": (f.get("arrivalDate") or "")[:16]}  # fecha+hora: puede ser el día siguiente
     return res
 
 

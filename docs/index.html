@@ -88,7 +88,7 @@
     <div class="row" style="display:block">
       <div class="grp">Duración del viaje</div>
       <div class="toggles" id="durs">
-        <button class="tg" data-v="1">1 día<small>ida y vuelta</small></button>
+        <button class="tg" data-v="1">1 día<small id="dayLbl"></small></button>
         <button class="tg" data-v="2">2 días<small>1 noche</small></button>
         <button class="tg" data-v="3">3+ días<small id="longLbl"></small></button>
       </div>
@@ -115,6 +115,7 @@
           <label>Tasas estimadas por trayecto (€) <input type="number" id="tax" min="0" step="0.5"></label>
           <label>Descuento (%) <input type="number" id="disc" min="0" max="100"></label>
           <label>Máx. días en "3+" <input type="number" id="maxDays" min="3" max="21"></label>
+          <label>Mín. horas en destino (1 día) <input type="number" id="minHours" min="1" max="16"></label>
         </div>
       </details>
     </div>
@@ -141,10 +142,9 @@
 <script>
 const $ = id => document.getElementById(id);
 const DEFAULTS = { maxTotal: 45, dest: "", tax: 11, disc: 75,
-  durs: [1, 2, 3], maxDays: 8, wdays: [0, 1, 2, 3, 4, 5, 6] };
+  durs: [1, 2, 3], maxDays: 8, wdays: [0, 1, 2, 3, 4, 5, 6], minHours: 8 };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("pmi-settings") || "{}"));
 delete S.minN; delete S.maxN; delete S.weekend; // ajustes de la versión anterior
-const SAME_DAY_GAP = 4; // horas mínimas en destino para un viaje de 1 día
 let DATA = null, selDay = null, monthIdx = 0, months = [];
 const WD = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
 const MN = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
@@ -160,6 +160,12 @@ const addDays = (iso, n) => {
 const wday = iso => new Date(iso + "T12:00:00Z").getUTCDay();
 const fmtDate = iso => { const [y, m, d] = iso.split("-"); return `${WD[wday(iso)]} ${+d}/${+m}`; };
 const eur = v => v.toFixed(2).replace(".", ",") + " €";
+// horas entre la llegada de la ida y la salida de la vuelta (fechas completas, por si se llega pasada la medianoche)
+const hoursThere = (outDay, o, backDay, i) => {
+  const arr = o.a && o.a.length > 5 ? o.a : `${outDay}T${o.a || o.t || "00:00"}`;
+  return (new Date(`${backDay}T${i.t}:00Z`) - new Date(`${arr}:00Z`)) / 36e5;
+};
+const hhmm = a => (a || "").slice(-5);
 const todayIso = new Date().toISOString().slice(0, 10);
 
 function trips() {
@@ -169,7 +175,6 @@ function trips() {
   if (S.durs.includes(1)) nights.push(0);
   if (S.durs.includes(2)) nights.push(1);
   if (S.durs.includes(3)) for (let n = 2; n <= Math.max(2, S.maxDays - 1); n++) nights.push(n);
-  const toMin = t => { const [h, m] = (t || "00:00").split(":").map(Number); return h * 60 + m; };
   for (const [code, r] of Object.entries(DATA.routes)) {
     if (S.dest && S.dest !== code) continue;
     for (const [d, o] of Object.entries(r.out)) {
@@ -178,7 +183,8 @@ function trips() {
       for (const n of nights) {
         const back = addDays(d, n), i = r.in[back];
         if (!i) continue;
-        if (n === 0 && (!i.t || !o.t || toMin(i.t) - toMin(o.t) < SAME_DAY_GAP * 60)) continue;
+        // viaje de 1 día: horas en destino = salida de la vuelta - llegada de la ida
+        if (n === 0 && (!i.t || hoursThere(d, o, back, i) < S.minHours)) continue;
         const ro = resident(o.p), ri = resident(i.p);
         res.push({ code, name: r.name, out: d, back, n, o, i, ro, ri, total: ro + ri, full: o.p + i.p });
       }
@@ -198,6 +204,7 @@ function render() {
   document.querySelectorAll("#durs .tg").forEach(b => b.classList.toggle("on", S.durs.includes(+b.dataset.v)));
   document.querySelectorAll("#wdays .tg[data-v]").forEach(b => b.classList.toggle("on", S.wdays.includes(+b.dataset.v)));
   $("longLbl").textContent = `hasta ${S.maxDays} días`;
+  $("dayLbl").textContent = `mín. ${S.minHours} h allí`;
   const all = trips();
   // calendario: el más barato por día de salida
   const best = {};
@@ -225,8 +232,8 @@ function render() {
     <a class="trip" href="${bookUrl(t)}" target="_blank" rel="noopener">
       <span class="dest">${t.name} <small style="color:var(--muted);font-weight:400">${t.code}</small></span>
       <span class="price"><b>${eur(t.total)}</b><small>sin descuento ${eur(t.full)}</small></span>
-      <span class="dates">${fmtDate(t.out)} → ${fmtDate(t.back)} · ${t.n === 0 ? "1 día" : `${t.n + 1} días · ${t.n} ${t.n === 1 ? "noche" : "noches"}`}</span>
-      <span class="legs">Ida ${t.o.t || ""} ${eur(t.o.p)} → ${eur(t.ro)} · Vuelta ${t.i.t || ""} ${eur(t.i.p)} → ${eur(t.ri)}</span>
+      <span class="dates">${fmtDate(t.out)} → ${fmtDate(t.back)} · ${t.n === 0 ? `1 día · ${hoursThere(t.out, t.o, t.back, t.i).toFixed(1).replace(".0", "").replace(".", ",")} h en destino` : `${t.n + 1} días · ${t.n} ${t.n === 1 ? "noche" : "noches"}`}</span>
+      <span class="legs">Ida ${t.o.t || ""}${t.o.a ? "–" + hhmm(t.o.a) : ""} ${eur(t.o.p)} → ${eur(t.ro)} · Vuelta ${t.i.t || ""} ${eur(t.i.p)} → ${eur(t.ri)}</span>
     </a>`).join("") + (list.length > shown.length ? `<p class="empty-msg">… y ${list.length - shown.length} más. Baja el máximo o filtra por destino.</p>` : "")
     : `<p class="empty-msg">Nada por debajo de ${S.maxTotal} € con estos filtros.<br>${!S.durs.length || !S.wdays.length ? "Elige al menos una duración y un día de salida." : "Prueba a subir el máximo, otra duración u otros días."}</p>`;
 }
@@ -249,7 +256,7 @@ function renderCal(best) {
 }
 
 function bind() {
-  for (const k of ["maxTotal", "tax", "disc", "maxDays"]) {
+  for (const k of ["maxTotal", "tax", "disc", "maxDays", "minHours"]) {
     $(k).value = S[k];
     $(k).addEventListener("input", e => { if (e.target.value !== "") { S[k] = +e.target.value; render(); } });
   }
