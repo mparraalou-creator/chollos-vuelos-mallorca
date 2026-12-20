@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 
 ORIGIN = "PMI"
-MONTHS_AHEAD = 3  # mes actual + 2 siguientes
+DAYS_AHEAD = 90  # Ryanair devuelve hasta ~90 días en una petición
 OUT = Path(__file__).resolve().parent.parent / "docs" / "data.json"
 
 HEADERS = {
@@ -36,12 +36,8 @@ SPAIN = {
     "TFS": "Tenerife Sur", "LPA": "Gran Canaria", "ACE": "Lanzarote",
     "FUE": "Fuerteventura", "SPC": "La Palma", "LGR": "Logroño",
 }
-FARE_HOSTS = [
-    "https://www.ryanair.com/api/farfnd/v4/oneWayFares/{a}/{b}/cheapestPerDay"
-    "?outboundMonthOfYear={m}&currency=EUR",
-    "https://services-api.ryanair.com/farfnd/3/oneWayFares/{a}/{b}/cheapestPerDay"
-    "?outboundMonthOfYear={m}&currency=EUR",
-]
+FARE_URL = ("https://www.ryanair.com/api/farfnd/v4/oneWayFares/{a}/{b}/cheapestPerDay"
+            "?outboundDateFrom={d1}&outboundDateTo={d2}&currency=EUR&market=es-es")
 
 
 def get_json(url, tries=3):
@@ -76,48 +72,34 @@ def destinations():
     return dict(SPAIN)
 
 
-def month_starts():
-    d = dt.date.today().replace(day=1)
-    out = []
-    for _ in range(MONTHS_AHEAD):
-        out.append(d.isoformat())
-        d = (d + dt.timedelta(days=32)).replace(day=1)
-    return out
-
-
-def fares(a, b, month):
-    for tpl in FARE_HOSTS:
-        try:
-            data = get_json(tpl.format(a=a, b=b, m=month), tries=2)
-        except Exception:  # noqa: BLE001
+def fares(a, b):
+    d1 = dt.date.today()
+    d2 = d1 + dt.timedelta(days=DAYS_AHEAD - 1)
+    try:
+        data = get_json(FARE_URL.format(a=a, b=b, d1=d1.isoformat(), d2=d2.isoformat()))
+    except Exception as e:  # noqa: BLE001
+        print(f"  error {a}->{b}: {e}")
+        return None
+    res = {}
+    for f in (data.get("outbound") or {}).get("fares", []):
+        price = (f.get("price") or {}).get("value")
+        if price is None or f.get("soldOut") or f.get("unavailable"):
             continue
-        res = {}
-        for f in (data.get("outbound") or {}).get("fares", []):
-            price = (f.get("price") or {}).get("value")
-            if price is None or f.get("soldOut") or f.get("unavailable"):
-                continue
-            res[f["day"]] = {"p": round(float(price), 2),
-                             "t": (f.get("departureDate") or "")[11:16]}
-        return res
-    return None
+        res[f["day"]] = {"p": round(float(price), 2),
+                         "t": (f.get("departureDate") or "")[11:16]}
+    return res
 
 
 def real():
     dests = destinations()
-    today = dt.date.today().isoformat()
     result, errors = {}, 0
     for code, name in sorted(dests.items()):
-        out, back = {}, {}
-        for m in month_starts():
-            o = fares(ORIGIN, code, m)
-            i = fares(code, ORIGIN, m)
-            if o is None or i is None:
-                errors += 1
-            out.update(o or {})
-            back.update(i or {})
-            time.sleep(0.4)
-        out = {k: v for k, v in out.items() if k >= today}
-        back = {k: v for k, v in back.items() if k >= today}
+        out = fares(ORIGIN, code)
+        back = fares(code, ORIGIN)
+        if out is None or back is None:
+            errors += 1
+        out, back = out or {}, back or {}
+        time.sleep(0.4)
         if out and back:
             result[code] = {"name": name, "out": out, "in": back}
         print(f"{code} {name}: {len(out)} días ida, {len(back)} días vuelta")
@@ -153,7 +135,7 @@ def main():
         "errors": errors,
         "routes": routes,
     }, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    print(f"Guardado {OUT} ({len(routes)} destinos, {errors} meses con error)")
+    print(f"Guardado {OUT} ({len(routes)} destinos, {errors} rutas con error)")
 
 
 if __name__ == "__main__":
