@@ -5,6 +5,7 @@ estimado después del descuento de residente del 75%.
 
 - `scripts/fetch.py`: descarga de Ryanair y Volotea el precio más barato de cada día (todo el horario publicado, ~10 meses) y escribe `docs/data.json`.
 - `docs/index.html`: la web (pensada para el móvil). Ajustes: precio máximo, noches, destino, solo findes.
+- Sección "Comparar con Vueling": prepara un mensaje para que Claude in Chrome consulte Vueling a petición (la app no lee precios de Vueling).
 - `.github/workflows/update.yml`: GitHub Actions descarga los precios dos veces al día y publica la web en GitHub Pages.
 
 El precio con descuento es una **estimación**: Ryanair solo da el precio total y las
